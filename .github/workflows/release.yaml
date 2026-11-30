@@ -37,6 +37,15 @@ on:
         type: boolean
         required: false
         default: true
+      publish_gh_pages_workflow:
+        description: If GH Pages publish should be run as a workflow.
+        type: boolean
+        required: false
+        default: false
+      publish_gh_pages_workflow_dir:
+        description: Directory containing files to include in the GH Pages workflow publish.
+        type: string
+        required: false
       publish_oci:
         description: If the chart should be released to an OCI registry.
         type: boolean
@@ -67,6 +76,10 @@ on:
         type: boolean
         required: false
         default: true
+
+concurrency:
+  group: helm-release
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -406,12 +419,19 @@ jobs:
           subject-digest: ${{ steps.publish_oci.outputs.digest }}
           push-to-registry: true
 
+      - name: Configure GitHub Pages
+        if: inputs.publish_gh_pages && inputs.publish_gh_pages_workflow
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
       - name: Publish chart to GH Pages
+        id: publish_gh_pages
         if: inputs.publish_gh_pages
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY_NAME: ${{ github.event.repository.name }}
           INPUT_PACKAGE_PATH: ${{ steps.package.outputs.path }}
+          INPUT_PUBLISH_WORKFLOW: ${{ inputs.publish_gh_pages_workflow }}
+          INPUT_PUBLISH_WORKFLOW_DIR: ${{ inputs.publish_gh_pages_workflow_dir }}
         run: |
           set -euo pipefail
 
@@ -420,4 +440,41 @@ jobs:
 
           package_dir="$(dirname "${INPUT_PACKAGE_PATH}")"
 
-          cr index --token="${GITHUB_TOKEN}" --push --owner="${GITHUB_REPOSITORY_OWNER}" --git-repo="${GITHUB_REPOSITORY_NAME}" --package-path="${package_dir}" --index-path="${index_dir}/index.yaml"
+          args=(--token="${GITHUB_TOKEN}" --owner="${GITHUB_REPOSITORY_OWNER}" --git-repo="${GITHUB_REPOSITORY_NAME}" --package-path="${package_dir}" --index-path="${index_dir}/index.yaml")
+
+          if [[ "${INPUT_PUBLISH_WORKFLOW}" == "true" ]]; then
+            if [[ -n "${INPUT_PUBLISH_WORKFLOW_DIR}" ]]; then
+              cp -r "${INPUT_PUBLISH_WORKFLOW_DIR}/." "${index_dir}/"
+            fi
+          else
+            args+=(--push)
+          fi
+
+          cr index "${args[@]}"
+
+          echo "index_dir=${index_dir}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload GitHub Pages artifact
+        if: inputs.publish_gh_pages && inputs.publish_gh_pages_workflow
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ steps.publish_gh_pages.outputs.index_dir }}
+
+  pages:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    if: inputs.publish_gh_pages && inputs.publish_gh_pages_workflow
+    permissions:
+      id-token: write
+      pages: write
+    defaults:
+      run:
+        shell: bash
+    needs: release
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

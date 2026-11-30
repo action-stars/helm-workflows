@@ -1,0 +1,105 @@
+name: Migrate Helm Charts GH Pages
+
+on:
+  workflow_call:
+    inputs:
+      gh_pages_branch:
+        description: Name of the branch the GH Pages content is currently published from.
+        type: string
+        required: false
+        default: gh-pages
+
+concurrency:
+  group: helm-release
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect GH Pages content
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout GH Pages branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.gh_pages_branch }}
+          path: .gh-pages-source
+          persist-credentials: false
+
+      - name: Install ghactl
+        uses: action-stars/ghactl-action@ee93644a33e63f19d4af8cee920710fdff236af8 # v0.1.0
+        with:
+          token: ${{ github.token }}
+          version: latest
+
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          ghactl tool install --owner mikefarah --repo yq --version latest
+
+      - name: Prepare GH Pages content
+        id: pages
+        env:
+          INPUT_GH_PAGES_BRANCH: ${{ inputs.gh_pages_branch }}
+        run: |
+          set -euo pipefail
+
+          source_dir="./.gh-pages-source"
+          index_dir="./.cr-index"
+
+          if [[ ! -s "${source_dir}/index.yaml" ]]; then
+            echo "::error::No index.yaml found at the root of the '${INPUT_GH_PAGES_BRANCH}' branch."
+            exit 1
+          fi
+
+          entries="$(yq eval '.entries | length' "${source_dir}/index.yaml")"
+          versions="$(yq eval '[.entries[][]] | length' "${source_dir}/index.yaml")"
+
+          if [[ "${entries}" -eq 0 ]]; then
+            echo "::error::The index.yaml on the '${INPUT_GH_PAGES_BRANCH}' branch contains no charts."
+            exit 1
+          fi
+
+          mkdir -p "${index_dir}"
+          cp -a "${source_dir}/." "${index_dir}/"
+          rm -rf "${index_dir}/.git"
+
+          {
+            echo "### Migrating GH Pages"
+            echo
+            echo "- Branch: \`${INPUT_GH_PAGES_BRANCH}\`"
+            echo "- Charts: ${entries}"
+            echo "- Chart versions: ${versions}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          echo "index_dir=${index_dir}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ steps.pages.outputs.index_dir }}
+
+  pages:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      pages: write
+    defaults:
+      run:
+        shell: bash
+    needs: collect
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
