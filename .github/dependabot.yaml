@@ -17,6 +17,10 @@ updates:
         update-types:
           - minor
           - patch
+    cooldown:
+      include: ["*"]
+      exclude: ["action-stars"]
+      default-days: 1
     commit-message:
       prefix: deps
     labels:
