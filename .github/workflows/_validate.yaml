@@ -17,9 +17,9 @@ permissions: read-all
 jobs:
   workflow:
     name: Workflow
-    uses: action-stars/generic-workflows/.github/workflows/validate-gh-workflows.yaml@9ebbb6e9360565432fd1898fda091048be02db1b # v0.12.0
+    uses: action-stars/generic-workflows/.github/workflows/validate-gh-workflows.yaml@a164e50464efebee15cf095b35ec411c55ca15ca # v0.13.0
     with:
-      auto_doc: true
+      actdoc: true
       shellcheck: true
       yamlfmt: true
       rumdl: true
